@@ -96,7 +96,7 @@ public class MediminderNotesUI extends JFrame {
             MediminderStore.Medicine medicine = MediminderStore.findMedicine(note.medicineId);
             notesModel.addRow(new Object[] {
                 note.createdAt.format(DATE_FORMAT),
-                medicine == null ? "Medicine removed" : medicine.name,
+                note.medicineId == null ? "General" : medicine == null ? "Medicine removed" : medicine.name,
                 note.feeling,
                 note.details,
                 note
@@ -153,12 +153,19 @@ public class MediminderNotesUI extends JFrame {
                 }
             }
         }
-        if (medicines.isEmpty()) {
-            showError("Mark a dose as taken in Medicines & Reminders before adding a health note.");
-            return;
-        }
+        medicines.add(0, null);
         JComboBox<MediminderStore.Medicine> medicine = new JComboBox<MediminderStore.Medicine>(
             medicines.toArray(new MediminderStore.Medicine[medicines.size()]));
+        medicine.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value,
+                    int index, boolean selected, boolean focused) {
+                super.getListCellRendererComponent(list,
+                    value == null ? "General (no medicine)" : value.toString(),
+                    index, selected, focused);
+                return this;
+            }
+        });
         JComboBox<DoseChoice> dose = new JComboBox<DoseChoice>();
         refreshDoseChoices(dose, (MediminderStore.Medicine) medicine.getSelectedItem());
         medicine.addActionListener(event -> refreshDoseChoices(
@@ -187,10 +194,11 @@ public class MediminderNotesUI extends JFrame {
         DoseChoice selectedDose = (DoseChoice) dose.getSelectedItem();
         Object selectedFeeling = feeling.getEditor().getItem();
         try {
-            if (selectedMedicine == null || selectedDose == null) {
-                throw new IllegalArgumentException("Select a medicine and a taken dose.");
+            if (selectedMedicine != null && selectedDose == null) {
+                throw new IllegalArgumentException("Select a taken dose.");
             }
-            MediminderStore.addNote(selectedMedicine.id, selectedDose.scheduledAt,
+            MediminderStore.addNote(selectedMedicine == null ? null : selectedMedicine.id,
+                selectedDose == null ? null : selectedDose.scheduledAt,
                 selectedFeeling == null ? "" : selectedFeeling.toString(), details.getText());
             refreshNotes();
         } catch (IllegalArgumentException ex) {
@@ -292,3 +300,4 @@ public class MediminderNotesUI extends JFrame {
         SwingUtilities.invokeLater(() -> new MediminderNotesUI().setVisible(true));
     }
 }
+

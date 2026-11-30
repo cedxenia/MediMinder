@@ -169,12 +169,16 @@ public final class MediminderStore {
 
     public static synchronized void addNote(String medicineId, LocalDateTime scheduledAt,
             String feeling, String details) {
-        requireMedicine(medicineId);
         if (feeling == null || feeling.trim().isEmpty()) {
             throw new IllegalArgumentException("Enter how you felt.");
         }
-        if (!"TAKEN".equals(getDoseStatus(medicineId, scheduledAt))) {
-            throw new IllegalArgumentException("Mark this dose as taken before adding a health note.");
+        if (medicineId != null) {
+            requireMedicine(medicineId);
+            if (scheduledAt == null || !"TAKEN".equals(getDoseStatus(medicineId, scheduledAt))) {
+                throw new IllegalArgumentException("Mark this dose as taken before adding a health note.");
+            }
+        } else {
+            scheduledAt = null;
         }
         data.notes.add(new HealthNote(medicineId, LocalDateTime.now(),
             scheduledAt, feeling.trim(), details == null ? "" : details.trim()));
@@ -350,7 +354,7 @@ public final class MediminderStore {
             Map<String, Set<LocalDateTime>> feelingDoses =
                 new HashMap<String, Set<LocalDateTime>>();
             for (HealthNote note : data.notes) {
-                if (note.medicineId.equals(medicine.id)
+                if (medicine.id.equals(note.medicineId)
                         && !note.createdAt.toLocalDate().isBefore(windowStart)
                         && !note.createdAt.toLocalDate().isAfter(today)
                         && "TAKEN".equals(getDoseStatus(note.medicineId, note.scheduledAt))) {
@@ -385,7 +389,8 @@ public final class MediminderStore {
                     && !note.createdAt.toLocalDate().isAfter(today)) {
                 Medicine medicine = findMedicine(note.medicineId);
                 report.append(note.createdAt.format(DATE_TIME_FORMAT)).append(" - ")
-                    .append(medicine == null ? "Medicine removed" : medicine.name)
+                    .append(note.medicineId == null ? "General"
+                        : medicine == null ? "Medicine removed" : medicine.name)
                     .append(": ").append(note.feeling);
                 if (!note.details.isEmpty()) {
                     report.append(" — ").append(note.details);
@@ -571,3 +576,4 @@ public final class MediminderStore {
         }
     }
 }
+
