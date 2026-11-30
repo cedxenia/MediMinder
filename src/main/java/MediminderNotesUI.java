@@ -4,13 +4,17 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public class MediminderNotesUI extends JFrame {
     private static final DateTimeFormatter DATE_FORMAT =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private final DefaultTableModel notesModel = new DefaultTableModel(
-        new Object[] {"Date", "Medicine", "Feeling", "Note", "Record"}, 0) {
+        new Object[] {"Date", "Medicine", "Category", "Feeling", "Note", "Record"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
@@ -19,6 +23,9 @@ public class MediminderNotesUI extends JFrame {
     private final JTable notesTable = new JTable(notesModel);
     private final JComboBox<Integer> period = new JComboBox<Integer>(
         new Integer[] {14, 30, 90});
+    private final JTextField search = new JTextField(12);
+    private final JComboBox<String> categoryFilter = new JComboBox<String>();
+    private final JComboBox<String> medicineFilter = new JComboBox<String>();
 
     public MediminderNotesUI() {
         super("MediMinder - Health Notes & Summary");
@@ -46,28 +53,54 @@ public class MediminderNotesUI extends JFrame {
         JButton profile = new JButton("Allergies & conditions");
         JButton report = new JButton("Generate summary");
         JButton refresh = new JButton("Refresh notes");
+        JButton editNote = new JButton("Edit selected note");
         JButton deleteNote = new JButton("Delete selected note");
         JButton deleteAllNotes = new JButton("Delete all notes");
+        JButton calendar = new JButton("Calendar");
+        JButton exportNotesButton = new JButton("Export notes CSV");
+        JButton exportSummaryButton = new JButton("Export summary TXT");
         period.setSelectedItem(14);
         actions.add(addNote);
         actions.add(profile);
         actions.add(new JLabel("Period:"));
         actions.add(period);
+        actions.add(new JLabel("Search:"));
+        actions.add(search);
+        actions.add(new JLabel("Category:"));
+        actions.add(categoryFilter);
+        actions.add(new JLabel("Medicine:"));
+        actions.add(medicineFilter);
+        actions.add(calendar);
+        actions.add(exportNotesButton);
+        actions.add(exportSummaryButton);
         actions.add(report);
         actions.add(refresh);
         actions.add(deleteNote);
+        actions.add(editNote);
         actions.add(deleteAllNotes);
         period.addActionListener(event -> refreshNotes());
+        categoryFilter.addActionListener(event -> refreshNotes());
+        medicineFilter.addActionListener(event -> refreshNotes());
+        search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent event) { refreshNotes(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent event) { refreshNotes(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent event) { refreshNotes(); }
+        });
         addNote.addActionListener(event -> showAddNoteDialog());
         profile.addActionListener(event -> showHealthProfileDialog());
         report.addActionListener(event -> showReport());
         refresh.addActionListener(event -> refreshNotes());
         deleteNote.addActionListener(event -> deleteSelectedNote());
+        editNote.addActionListener(event -> editSelectedNote());
         deleteAllNotes.addActionListener(event -> deleteAllNotes());
+        calendar.addActionListener(event -> showCalendar());
+        exportNotesButton.addActionListener(event -> exportNotes());
+        exportSummaryButton.addActionListener(event -> exportSummary());
+        refreshFilters();
 
         notesTable.setRowHeight(26);
         notesTable.setFillsViewportHeight(true);
-        notesTable.getColumnModel().removeColumn(notesTable.getColumnModel().getColumn(4));
+        notesTable.getColumnModel().removeColumn(notesTable.getColumnModel().getColumn(5));
         JScrollPane notesScroll = new JScrollPane(notesTable);
         notesScroll.setBorder(BorderFactory.createEmptyBorder(0, 20, 0, 20));
         JLabel hint = new JLabel("Personal notes only; this journal is not medical advice.",
@@ -89,14 +122,28 @@ public class MediminderNotesUI extends JFrame {
         notesModel.setRowCount(0);
         Integer days = (Integer) period.getSelectedItem();
         LocalDate cutoff = LocalDate.now().minusDays(days == null ? 90 : days - 1);
+        String query = search.getText().trim().toLowerCase();
+        String selectedCategory = (String) categoryFilter.getSelectedItem();
+        String selectedMedicine = (String) medicineFilter.getSelectedItem();
         for (MediminderStore.HealthNote note : MediminderStore.getNotes()) {
             if (note.createdAt.toLocalDate().isBefore(cutoff)) {
                 continue;
             }
             MediminderStore.Medicine medicine = MediminderStore.findMedicine(note.medicineId);
+            String medicineName = note.medicineId == null ? "General"
+                : medicine == null ? "Medicine removed" : medicine.name;
+            String category = note.category == null ? "General" : note.category;
+            if (selectedCategory != null && !"All categories".equals(selectedCategory)
+                    && !selectedCategory.equals(category)) continue;
+            if (selectedMedicine != null && !"All medicines".equals(selectedMedicine)
+                    && !selectedMedicine.equals(medicineName)) continue;
+            String searchable = (medicineName + " " + category + " " + note.feeling + " "
+                + note.details + " " + note.createdAt.format(DATE_FORMAT)).toLowerCase();
+            if (!searchable.contains(query)) continue;
             notesModel.addRow(new Object[] {
                 note.createdAt.format(DATE_FORMAT),
-                note.medicineId == null ? "General" : medicine == null ? "Medicine removed" : medicine.name,
+                medicineName,
+                category,
                 note.feeling,
                 note.details,
                 note
@@ -112,18 +159,183 @@ public class MediminderNotesUI extends JFrame {
         }
         int modelRow = notesTable.convertRowIndexToModel(row);
         MediminderStore.HealthNote note =
-            (MediminderStore.HealthNote) notesModel.getValueAt(modelRow, 4);
+            (MediminderStore.HealthNote) notesModel.getValueAt(modelRow, 5);
         int result = JOptionPane.showConfirmDialog(this,
             "Delete this note permanently?", "Delete note", JOptionPane.YES_NO_OPTION);
         if (result == JOptionPane.YES_OPTION) {
             try {
                 MediminderStore.deleteNote(note);
+                refreshFilters();
                 refreshNotes();
             } catch (IllegalArgumentException ex) {
                 showError(ex.getMessage());
             } catch (IllegalStateException ex) {
                 showError(ex.getMessage());
             }
+        }
+    }
+
+    private MediminderStore.HealthNote selectedNote() {
+        int row = notesTable.getSelectedRow();
+        if (row < 0) {
+            showError("Select a note first.");
+            return null;
+        }
+        int modelRow = notesTable.convertRowIndexToModel(row);
+        return (MediminderStore.HealthNote) notesModel.getValueAt(modelRow, 5);
+    }
+
+    private void editSelectedNote() {
+        MediminderStore.HealthNote note = selectedNote();
+        if (note == null) return;
+        JComboBox<String> feeling = new JComboBox<String>(
+            new String[] {"Fine", "Dizzy", "Nauseous", "Headache", "Other"});
+        feeling.setEditable(true);
+        feeling.setSelectedItem(note.feeling);
+        JComboBox<String> category = new JComboBox<String>(
+            MediminderStore.getNoteCategories().toArray(new String[0]));
+        category.setEditable(true);
+        category.setSelectedItem(note.category == null ? "General" : note.category);
+        JTextArea details = new JTextArea(note.details, 5, 28);
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        fields.add(new JLabel("Category:"));
+        fields.add(category);
+        fields.add(new JLabel("How did you feel?"));
+        fields.add(feeling);
+        fields.add(new JLabel("Details:"));
+        fields.add(new JScrollPane(details));
+        int result = JOptionPane.showConfirmDialog(this, fields, "Edit health note",
+            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (result == JOptionPane.OK_OPTION) {
+            try {
+                MediminderStore.updateNote(note, String.valueOf(feeling.getEditor().getItem()),
+                    details.getText(), String.valueOf(category.getEditor().getItem()));
+                refreshFilters();
+                refreshNotes();
+            } catch (IllegalArgumentException ex) {
+                showError(ex.getMessage());
+            } catch (IllegalStateException ex) {
+                showError(ex.getMessage());
+            }
+        }
+    }
+
+    private void refreshFilters() {
+        String oldCategory = (String) categoryFilter.getSelectedItem();
+        String oldMedicine = (String) medicineFilter.getSelectedItem();
+        categoryFilter.removeAllItems();
+        categoryFilter.addItem("All categories");
+        for (String category : MediminderStore.getNoteCategories()) categoryFilter.addItem(category);
+        if (oldCategory != null) categoryFilter.setSelectedItem(oldCategory);
+        java.util.Set<String> medicines = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (MediminderStore.HealthNote note : MediminderStore.getNotes()) {
+            MediminderStore.Medicine medicine = MediminderStore.findMedicine(note.medicineId);
+            medicines.add(note.medicineId == null ? "General"
+                : medicine == null ? "Medicine removed" : medicine.name);
+        }
+        medicineFilter.removeAllItems();
+        medicineFilter.addItem("All medicines");
+        for (String medicine : medicines) medicineFilter.addItem(medicine);
+        if (oldMedicine != null) medicineFilter.setSelectedItem(oldMedicine);
+    }
+
+    private void showCalendar() {
+        JDialog dialog = new JDialog(this, "Notes calendar", true);
+        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        JPanel monthControls = new JPanel(new BorderLayout());
+        JButton previous = new JButton("<");
+        JButton next = new JButton(">");
+        JLabel monthLabel = new JLabel("", SwingConstants.CENTER);
+        monthControls.add(previous, BorderLayout.WEST);
+        monthControls.add(monthLabel, BorderLayout.CENTER);
+        monthControls.add(next, BorderLayout.EAST);
+        JPanel days = new JPanel(new GridLayout(0, 7, 4, 4));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        panel.add(monthControls, BorderLayout.NORTH);
+        panel.add(days, BorderLayout.CENTER);
+        final YearMonth[] month = {YearMonth.now()};
+        Runnable render = () -> {
+            monthLabel.setText(month[0].getMonth().toString() + " " + month[0].getYear());
+            days.removeAll();
+            for (String day : new String[] {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}) {
+                days.add(new JLabel(day, SwingConstants.CENTER));
+            }
+            int offset = month[0].atDay(1).getDayOfWeek().getValue() - 1;
+            for (int i = 0; i < offset; i++) days.add(new JLabel(""));
+            for (int d = 1; d <= month[0].lengthOfMonth(); d++) {
+                final LocalDate date = month[0].atDay(d);
+                int count = 0;
+                for (MediminderStore.HealthNote n : MediminderStore.getNotes())
+                    if (n.createdAt.toLocalDate().equals(date)) count++;
+                JButton dateButton = new JButton(count == 0 ? String.valueOf(d) : d + " (" + count + ")");
+                dateButton.addActionListener(event -> {
+                    StringBuilder text = new StringBuilder();
+                    for (MediminderStore.HealthNote n : MediminderStore.getNotes()) {
+                        if (n.createdAt.toLocalDate().equals(date)) {
+                            text.append(n.createdAt.format(DATE_FORMAT)).append("  [")
+                                .append(n.category == null ? "General" : n.category).append("] ")
+                                .append(n.feeling).append(" — ").append(n.details).append('\n');
+                        }
+                    }
+                    JOptionPane.showMessageDialog(dialog,
+                        text.length() == 0 ? "No notes for this day." : text.toString(),
+                        date.toString(), JOptionPane.INFORMATION_MESSAGE);
+                });
+                days.add(dateButton);
+            }
+            days.revalidate();
+            days.repaint();
+        };
+        previous.addActionListener(event -> { month[0] = month[0].minusMonths(1); render.run(); });
+        next.addActionListener(event -> { month[0] = month[0].plusMonths(1); render.run(); });
+        render.run();
+        dialog.setContentPane(panel);
+        dialog.setSize(560, 420);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void exportNotes() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new java.io.File("mediminder-notes.csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        StringBuilder csv = new StringBuilder("Date,Medicine,Category,Feeling,Details\n");
+        for (MediminderStore.HealthNote note : MediminderStore.getNotes()) {
+            MediminderStore.Medicine medicine = MediminderStore.findMedicine(note.medicineId);
+            appendCsv(csv, note.createdAt.format(DATE_FORMAT));
+            appendCsv(csv, note.medicineId == null ? "General" : medicine == null ? "Medicine removed" : medicine.name);
+            appendCsv(csv, note.category == null ? "General" : note.category);
+            appendCsv(csv, note.feeling);
+            appendCsv(csv, note.details);
+            csv.append('\n');
+        }
+        writeExport(chooser.getSelectedFile().toPath(), csv.toString());
+    }
+
+    private void appendCsv(StringBuilder output, String value) {
+        if (output.charAt(output.length() - 1) != '\n') output.append(',');
+        output.append('"').append(value == null ? "" : value.replace("\"", "\"\"")).append('"');
+    }
+
+    private void exportSummary() {
+        int days = (Integer) period.getSelectedItem();
+        try {
+            String report = MediminderStore.buildReport(days);
+            JFileChooser chooser = new JFileChooser();
+            chooser.setSelectedFile(new java.io.File("mediminder-summary.txt"));
+            if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION)
+                writeExport(chooser.getSelectedFile().toPath(), report);
+        } catch (IllegalArgumentException ex) {
+            showError(ex.getMessage());
+        }
+    }
+
+    private void writeExport(Path path, String content) {
+        try {
+            Files.write(path, content.getBytes(StandardCharsets.UTF_8));
+            JOptionPane.showMessageDialog(this, "Export saved to " + path.toAbsolutePath());
+        } catch (java.io.IOException ex) {
+            showError("Could not write the export file: " + ex.getMessage());
         }
     }
 
@@ -134,6 +346,7 @@ public class MediminderNotesUI extends JFrame {
         if (result == JOptionPane.YES_OPTION) {
             try {
                 MediminderStore.deleteAllNotes();
+                refreshFilters();
                 refreshNotes();
             } catch (IllegalStateException ex) {
                 showError(ex.getMessage());
@@ -173,10 +386,15 @@ public class MediminderNotesUI extends JFrame {
         JComboBox<String> feeling = new JComboBox<String>(
             new String[] {"Fine", "Dizzy", "Nauseous", "Headache", "Other"});
         feeling.setEditable(true);
+        JComboBox<String> category = new JComboBox<String>(
+            MediminderStore.getNoteCategories().toArray(new String[0]));
+        category.setEditable(true);
         JTextArea details = new JTextArea(5, 28);
         JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
         fields.add(new JLabel("Medicine:"));
         fields.add(medicine);
+        fields.add(new JLabel("Category:"));
+        fields.add(category);
         fields.add(new JLabel("Taken dose:"));
         fields.add(dose);
         fields.add(new JLabel("How did you feel?"));
@@ -199,8 +417,10 @@ public class MediminderNotesUI extends JFrame {
             }
             MediminderStore.addNote(selectedMedicine == null ? null : selectedMedicine.id,
                 selectedDose == null ? null : selectedDose.scheduledAt,
-                selectedFeeling == null ? "" : selectedFeeling.toString(), details.getText());
+                selectedFeeling == null ? "" : selectedFeeling.toString(), details.getText(),
+                String.valueOf(category.getEditor().getItem()));
             refreshNotes();
+            refreshFilters();
         } catch (IllegalArgumentException ex) {
             showError(ex.getMessage());
         } catch (IllegalStateException ex) {

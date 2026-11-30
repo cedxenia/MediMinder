@@ -169,8 +169,16 @@ public final class MediminderStore {
 
     public static synchronized void addNote(String medicineId, LocalDateTime scheduledAt,
             String feeling, String details) {
+        addNote(medicineId, scheduledAt, feeling, details, "General");
+    }
+
+    public static synchronized void addNote(String medicineId, LocalDateTime scheduledAt,
+            String feeling, String details, String category) {
         if (feeling == null || feeling.trim().isEmpty()) {
             throw new IllegalArgumentException("Enter how you felt.");
+        }
+        if (category == null || category.trim().isEmpty()) {
+            throw new IllegalArgumentException("Choose or enter a note category.");
         }
         if (medicineId != null) {
             requireMedicine(medicineId);
@@ -181,8 +189,41 @@ public final class MediminderStore {
             scheduledAt = null;
         }
         data.notes.add(new HealthNote(medicineId, LocalDateTime.now(),
-            scheduledAt, feeling.trim(), details == null ? "" : details.trim()));
+            scheduledAt, feeling.trim(), details == null ? "" : details.trim(), category.trim()));
         save();
+    }
+
+    public static synchronized void updateNote(HealthNote note, String feeling,
+            String details, String category) {
+        if (note == null || !data.notes.contains(note)) {
+            throw new IllegalArgumentException("The selected note no longer exists.");
+        }
+        if (feeling == null || feeling.trim().isEmpty()) {
+            throw new IllegalArgumentException("Enter how you felt.");
+        }
+        if (category == null || category.trim().isEmpty()) {
+            throw new IllegalArgumentException("Choose or enter a note category.");
+        }
+        note.feeling = feeling.trim();
+        note.details = details == null ? "" : details.trim();
+        note.category = category.trim();
+        save();
+    }
+
+    public static synchronized List<String> getNoteCategories() {
+        Set<String> categories = new HashSet<String>();
+        categories.add("General");
+        categories.add("Symptom");
+        categories.add("Appointment");
+        categories.add("Question");
+        for (HealthNote note : data.notes) {
+            if (note.category != null && !note.category.trim().isEmpty()) {
+                categories.add(note.category);
+            }
+        }
+        List<String> result = new ArrayList<String>(categories);
+        Collections.sort(result, String.CASE_INSENSITIVE_ORDER);
+        return result;
     }
 
     public static synchronized List<HealthNote> getNotes() {
@@ -391,7 +432,8 @@ public final class MediminderStore {
                 report.append(note.createdAt.format(DATE_TIME_FORMAT)).append(" - ")
                     .append(note.medicineId == null ? "General"
                         : medicine == null ? "Medicine removed" : medicine.name)
-                    .append(": ").append(note.feeling);
+                    .append(" [").append(note.category == null ? "General" : note.category)
+                    .append("]: ").append(note.feeling);
                 if (!note.details.isEmpty()) {
                     report.append(" — ").append(note.details);
                 }
@@ -543,16 +585,18 @@ public final class MediminderStore {
         public final String medicineId;
         public final LocalDateTime createdAt;
         public final LocalDateTime scheduledAt;
-        public final String feeling;
-        public final String details;
+        public String feeling;
+        public String details;
+        public String category;
 
         private HealthNote(String medicineId, LocalDateTime createdAt, LocalDateTime scheduledAt,
-                String feeling, String details) {
+                String feeling, String details, String category) {
             this.medicineId = medicineId;
             this.createdAt = createdAt;
             this.scheduledAt = scheduledAt;
             this.feeling = feeling;
             this.details = details;
+            this.category = category;
         }
     }
 

@@ -15,10 +15,10 @@
     </properties>
 
     <build>
-        <sourceDirectory>${project.basedir}</sourceDirectory>
+        <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>
         <resources>
             <resource>
-                <directory>${project.basedir}</directory>
+                <directory>${project.basedir}/src/main/resources</directory>
                 <includes>
                     <include>MediminderLogo.png</include>
                 </includes>
