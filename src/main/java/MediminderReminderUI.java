@@ -1,5 +1,7 @@
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.JTableHeader;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -7,13 +9,14 @@ import java.io.File;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
 public class MediminderReminderUI extends JFrame {
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final int ID_COLUMN = 4;
     private static final int SCHEDULED_COLUMN = 5;
 
@@ -27,14 +30,18 @@ public class MediminderReminderUI extends JFrame {
         };
     private final JTable table = new JTable(tableModel);
     private final JLabel supplyStatus = new JLabel(" ");
+    private final JLabel nextReminder = new JLabel(" ", SwingConstants.CENTER);
+    private final JLabel currentTime = new JLabel(" ", SwingConstants.CENTER);
     private final Timer refreshTimer = new Timer(30000, event -> refreshRows());
+    private final Timer countdownTimer = new Timer(1000, event -> updateNextReminder());
 
     public MediminderReminderUI() {
         super("MediMinder - Medicines & Reminders");
+        MediminderTheme.install();
         MediminderReminderService.start();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(950, 620);
-        getContentPane().setBackground(new Color(130, 200, 229));
+        getContentPane().setBackground(MediminderTheme.BACKGROUND);
         setLayout(new BorderLayout(12, 12));
 
         JPanel top = new JPanel(new BorderLayout());
@@ -46,7 +53,9 @@ public class MediminderReminderUI extends JFrame {
             dispose();
         });
         JLabel title = new JLabel("MEDICINES & REMINDERS", SwingConstants.CENTER);
-        title.setFont(new Font("Serif", Font.BOLD, 28));
+        title.setFont(new Font("SansSerif", Font.BOLD, 26));
+        currentTime.setFont(new Font("SansSerif", Font.BOLD, 16));
+        top.add(currentTime, BorderLayout.EAST);
         top.add(back, BorderLayout.WEST);
         top.add(title, BorderLayout.CENTER);
 
@@ -58,14 +67,44 @@ public class MediminderReminderUI extends JFrame {
         addButton(actions, "Toggle hard-to-find", this::toggleSelectedHardToFind);
         addButton(actions, "Remove selected", this::removeSelectedMedicine);
 
-        table.setRowHeight(28);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(36);
+        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         table.setFillsViewportHeight(true);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        table.setShowHorizontalLines(true);
+        table.setShowVerticalLines(false);
+        table.setGridColor(new Color(225, 232, 237));
+        table.setIntercellSpacing(new Dimension(0, 1));
+        table.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        table.setSelectionBackground(new Color(204, 230, 242));
+        table.setSelectionForeground(new Color(27, 48, 62));
+        table.setDefaultRenderer(Object.class, new ReadableCellRenderer());
         for (int i = 0; i < 2; i++) { // hide "Medicine ID" and "Scheduled at"
             table.removeColumn(table.getColumnModel().getColumn(ID_COLUMN));
         }
+        int[] widths = {205, 125, 150, 405};
+        for (int i = 0; i < widths.length; i++) {
+            table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        JTableHeader header = table.getTableHeader();
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 38));
+        header.setDefaultRenderer(new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable source, Object value,
+                    boolean selected, boolean focused, int row, int column) {
+                JLabel cell = (JLabel) super.getTableCellRendererComponent(source, value,
+                    selected, focused, row, column);
+                cell.setFont(new Font("SansSerif", Font.BOLD, 13));
+                cell.setForeground(new Color(44, 67, 82));
+                cell.setBackground(new Color(226, 237, 242));
+                cell.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(205, 220, 228)),
+                    BorderFactory.createEmptyBorder(0, 10, 0, 10)));
+                return cell;
+            }
+        });
         JScrollPane tableScroll = new JScrollPane(table);
         tableScroll.setBorder(BorderFactory.createEmptyBorder(0, 20, 0, 20));
+        nextReminder.setFont(new Font("SansSerif", Font.BOLD, 16));
 
         JPanel doseActions = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 8));
         doseActions.setOpaque(false);
@@ -83,8 +122,12 @@ public class MediminderReminderUI extends JFrame {
 
         JPanel north = new JPanel(new BorderLayout());
         north.setOpaque(false);
-        north.add(top, BorderLayout.NORTH);
-        north.add(actions, BorderLayout.SOUTH);
+        JPanel upper = new JPanel(new BorderLayout());
+        upper.setOpaque(false);
+        upper.add(top, BorderLayout.NORTH);
+        upper.add(actions, BorderLayout.CENTER);
+        upper.add(nextReminder, BorderLayout.SOUTH);
+        north.add(upper, BorderLayout.NORTH);
         add(north, BorderLayout.NORTH);
         add(tableScroll, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
@@ -96,10 +139,13 @@ public class MediminderReminderUI extends JFrame {
         });
         refreshRows();
         refreshTimer.start();
+        countdownTimer.start();
+        currentTime.setText(LocalTime.now().format(TIME_FORMAT));
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {
                 refreshTimer.stop();
+                countdownTimer.stop();
             }
         });
         setLocationRelativeTo(null);
@@ -158,22 +204,84 @@ public class MediminderReminderUI extends JFrame {
 
     private void refreshRows() {
         tableModel.setRowCount(0);
-        LocalDate today = LocalDate.now();
         for (MediminderStore.Medicine medicine : MediminderStore.getMedicines()) {
+            LocalDateTime scheduledAt = findNextDose(medicine, LocalDateTime.now());
+            if (scheduledAt == null) continue;
             boolean lowSupply = MediminderStore.getSupplyDays(medicine)
                 <= MediminderStore.getLowSupplyThreshold(medicine);
-            for (LocalTime time : medicine.times) {
-                LocalDateTime scheduledAt = LocalDateTime.of(today, time);
-                String status = MediminderStore.getDoseStatus(medicine.id, scheduledAt);
-                tableModel.addRow(new Object[] {
-                    medicine.name, medicine.dosage, time.format(TIME_FORMAT),
-                    (status.isEmpty() ? "Upcoming / not recorded" : status)
-                        + (lowSupply ? " - LOW SUPPLY" : ""),
-                    medicine.id, scheduledAt
-                });
-            }
+            String status = MediminderStore.getDoseStatus(medicine.id, scheduledAt);
+            String displayStatus = status.isEmpty() ? "Upcoming / not recorded" : status;
+            if (lowSupply) displayStatus += " - LOW SUPPLY";
+            tableModel.addRow(new Object[] {
+                medicine.name, medicine.dosage,
+                scheduledAt.format(DateTimeFormatter.ofPattern("EEE HH:mm:ss")),
+                displayStatus, medicine.id, scheduledAt
+            });
         }
         updateSupplyStatus();
+        updateNextReminder();
+    }
+
+    private void updateNextReminder() {
+        LocalDateTime now = LocalDateTime.now();
+        currentTime.setText(now.format(TIME_FORMAT));
+        LocalDateTime closest = null;
+        String name = "";
+        for (MediminderStore.Medicine medicine : MediminderStore.getMedicines()) {
+            LocalDateTime candidate = findNextDose(medicine, now);
+            if (candidate != null && (closest == null || candidate.isBefore(closest))) {
+                closest = candidate;
+                name = medicine.name;
+            }
+        }
+        nextReminder.setText(closest == null ? "No upcoming reminders"
+            : "Next dose: " + name + " at " + closest.format(DateTimeFormatter.ofPattern("EEE HH:mm:ss"))
+                + "   •   " + formatCountdown(Duration.between(now, closest).getSeconds()) + " remaining");
+    }
+
+    private LocalDateTime findNextDose(MediminderStore.Medicine medicine, LocalDateTime now) {
+        LocalDate today = now.toLocalDate();
+        for (int day = 0; day <= 2; day++) {
+            LocalDate date = today.plusDays(day);
+            for (LocalTime time : MediminderStore.getScheduledTimes(medicine, date)) {
+                LocalDateTime candidate = LocalDateTime.of(date, time);
+                if (!candidate.isBefore(now)) return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static final class ReadableCellRenderer extends DefaultTableCellRenderer {
+        @Override public Component getTableCellRendererComponent(JTable source, Object value,
+                boolean selected, boolean focused, int row, int column) {
+            JLabel cell = (JLabel) super.getTableCellRendererComponent(source, value,
+                selected, focused, row, column);
+            cell.setOpaque(true);
+            cell.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+            cell.setBackground(selected ? source.getSelectionBackground()
+                : row % 2 == 0 ? Color.WHITE : new Color(246, 250, 252));
+            cell.setForeground(new Color(41, 57, 69));
+            cell.setFont(source.getFont());
+            if (column == 3) {
+                String status = value == null ? "" : value.toString();
+                cell.setFont(source.getFont().deriveFont(Font.BOLD));
+                boolean lowSupply = status.endsWith("LOW SUPPLY");
+                String base = lowSupply ? status.substring(0, status.length() - 13).trim() : status;
+                String color = base.startsWith("TAKEN") ? "#237D52"
+                    : base.startsWith("SKIPPED") ? "#AB691C" : "#27708B";
+                cell.setForeground(Color.decode(color));
+                cell.setText("<html><b><font color='" + color + "'>" + base + "</font></b>"
+                    + (lowSupply ? "&nbsp;&nbsp;<font color='#B04431'><b>LOW SUPPLY</b></font>" : "")
+                    + "</html>");
+            }
+            return cell;
+        }
+    }
+
+    private String formatCountdown(long seconds) {
+        long remaining = Math.max(0, seconds);
+        return String.format("%02d:%02d:%02d", remaining / 3600,
+            (remaining % 3600) / 60, remaining % 60);
     }
 
     private void updateSupplyStatus() {
@@ -254,7 +362,10 @@ public class MediminderReminderUI extends JFrame {
     private void showMedicineForm(String imagePath) {
         JTextField name = new JTextField();
         JTextField dosage = new JTextField();
-        JTextField times = new JTextField("08:00");
+        JTextField times = new JTextField(LocalTime.now().plusMinutes(1).format(TIME_FORMAT));
+        JTextField interval = new JTextField("8");
+        JComboBox<String> intervalUnit = new JComboBox<String>(new String[] {"Seconds", "Minutes", "Hours"});
+        intervalUnit.setSelectedItem("Hours");
         JTextField quantity = new JTextField("30");
         JCheckBox hardToFind = new JCheckBox("Hard to find (warn when about 14 days remain)");
         JLabel imageLabel = new JLabel(imagePath == null ? "No image selected"
@@ -265,8 +376,13 @@ public class MediminderReminderUI extends JFrame {
         panel.add(name);
         panel.add(new JLabel("Dosage:"));
         panel.add(dosage);
-        panel.add(new JLabel("Reminder times (HH:mm, comma-separated):"));
+        panel.add(new JLabel("First dose time (HH:mm:ss):"));
         panel.add(times);
+        panel.add(new JLabel("Repeat every:"));
+        JPanel intervalPanel = new JPanel(new BorderLayout(6, 0));
+        intervalPanel.add(interval, BorderLayout.CENTER);
+        intervalPanel.add(intervalUnit, BorderLayout.EAST);
+        panel.add(intervalPanel);
         panel.add(new JLabel("Quantity remaining (doses):"));
         panel.add(quantity);
         panel.add(new JLabel("Prescription image:"));
@@ -286,18 +402,22 @@ public class MediminderReminderUI extends JFrame {
                 return;
             }
             try {
-                MediminderStore.Medicine medicine = MediminderStore.addMedicine(
-                    name.getText(), dosage.getText(), parseTimes(times.getText()),
-                    Integer.parseInt(quantity.getText().trim()), hardToFind.isSelected());
+                int amount = Integer.parseInt(interval.getText().trim());
+                long intervalSeconds = amount * ("Seconds".equals(intervalUnit.getSelectedItem()) ? 1L
+                    : "Minutes".equals(intervalUnit.getSelectedItem()) ? 60L : 3600L);
+                if (intervalSeconds > Integer.MAX_VALUE) throw new NumberFormatException();
+                MediminderStore.Medicine medicine = MediminderStore.addMedicineWithIntervalSeconds(
+                    name.getText(), dosage.getText(), repeatedTimes(times.getText(), (int) intervalSeconds),
+                    Integer.parseInt(quantity.getText().trim()), hardToFind.isSelected(), (int) intervalSeconds);
                 refreshRows();
                 if (imagePath != null) {
                     showPharmacyRecommendations(medicine);
                 }
                 return;
             } catch (NumberFormatException ex) {
-                showError("Enter quantity as a whole number.");
+                showError("Enter quantity and a positive repeat interval as whole numbers.");
             } catch (DateTimeParseException ex) {
-                showError("Enter reminder times using 24-hour HH:mm format, for example 08:00,20:00.");
+                showError("Enter the first dose time using 24-hour HH:mm:ss format, for example 08:00:00.");
             } catch (IllegalArgumentException ex) {
                 showError(ex.getMessage());
             } catch (IllegalStateException ex) {
@@ -307,11 +427,26 @@ public class MediminderReminderUI extends JFrame {
         }
     }
 
+    private List<LocalTime> repeatedTimes(String first, int intervalSeconds) {
+        if (intervalSeconds < 1 || intervalSeconds >= 24 * 60 * 60)
+            throw new IllegalArgumentException("Repeat interval must be less than 24 hours.");
+        LocalTime start = parseTime(first.trim());
+        List<LocalTime> result = new ArrayList<LocalTime>();
+        for (int elapsed = 0; elapsed < 24 * 60 * 60; elapsed += intervalSeconds)
+            result.add(start.plusSeconds(elapsed));
+        return result;
+    }
+
+    private static LocalTime parseTime(String value) {
+        try { return LocalTime.parse(value, TIME_FORMAT); }
+        catch (DateTimeParseException ex) { return LocalTime.parse(value, DateTimeFormatter.ofPattern("HH:mm")); }
+    }
+
     private List<LocalTime> parseTimes(String value) {
         List<LocalTime> parsed = new ArrayList<LocalTime>();
         for (String part : value.split(",")) {
             if (!part.trim().isEmpty()) {
-                LocalTime time = LocalTime.parse(part.trim(), TIME_FORMAT);
+                LocalTime time = parseTime(part.trim());
                 if (parsed.contains(time)) {
                     throw new IllegalArgumentException("Reminder times must be unique.");
                 }
@@ -381,11 +516,13 @@ public class MediminderReminderUI extends JFrame {
     }
 
     private void removeSelectedMedicine() {
-        MediminderStore.Medicine medicine = getSelectedMedicine();
-        if (medicine != null && confirm(
-                "Remove " + medicine.name + " and its dose and note history?", "Confirm removal")) {
+        int[] rows = table.getSelectedRows();
+        if (rows.length == 0) { showError("Select one or more medicines first."); return; }
+        java.util.Set<String> ids = new java.util.LinkedHashSet<String>();
+        for (int row : rows) ids.add(idAt(table.convertRowIndexToModel(row)));
+        if (confirm("Remove " + ids.size() + " selected medicine(s) and their dose and note history?", "Confirm removal")) {
             attempt(() -> {
-                MediminderStore.removeMedicine(medicine.id);
+                for (String id : ids) if (MediminderStore.findMedicine(id) != null) MediminderStore.removeMedicine(id);
                 refreshRows();
             });
         }

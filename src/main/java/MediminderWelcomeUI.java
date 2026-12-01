@@ -4,6 +4,7 @@ import java.awt.*;
 public class MediminderWelcomeUI extends JFrame {
 
     public MediminderWelcomeUI() {
+        MediminderTheme.install();
         setTitle("Mediminder");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1000, 560);
@@ -11,7 +12,7 @@ public class MediminderWelcomeUI extends JFrame {
 
         // Two equal columns: text on the left, logo on the right
         JPanel mainPanel = new JPanel(new GridLayout(1, 2, 40, 0));
-        mainPanel.setBackground(new Color(137, 207, 240));
+        mainPanel.setBackground(MediminderTheme.BACKGROUND);
         mainPanel.setBorder(BorderFactory.createEmptyBorder(50, 75, 50, 75));
 
         JPanel leftPanel = new JPanel();
@@ -25,11 +26,11 @@ public class MediminderWelcomeUI extends JFrame {
         miniHeader.add(new JLabel("Mediminder"));
 
         JLabel titleLabel = new JLabel("<html>Hello, I'm<br>Mediminder</html>");
-        titleLabel.setFont(new Font("Serif", Font.PLAIN, 60));
+        titleLabel.setFont(new Font("SansSerif", Font.BOLD, 48));
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel subtitleLabel = new JLabel("I'm here to help with your medicine!");
-        subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 18));
+        subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 16));
         subtitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         boolean returningUser = !MediminderStore.getUserName().isEmpty();

@@ -76,7 +76,7 @@ For medicines that are often out of stock, this option raises the low-supply war
 | Technology | Purpose |
 |---|---|
 | Java Swing | Desktop user interface |
-| Java object serialization | Local persistence in the user's `.mediminder` folder |
+| JSON | Local persistence in the user's `.mediminder` folder |
 | OpenStreetMap | Opens an external map search using a manually entered city or neighborhood |
 | OCR | Not configured; prescription images can be selected, but details must be reviewed and entered manually |
 
@@ -100,7 +100,7 @@ TBA
 3. Enter your name the first time. No password or account is created.
 4. Delete notes, dose records, medicines, or pharmacies from their respective screens. The app saves data under the current user's home directory in `.mediminder`.
 
-The database SQL file is not connected to this desktop application; the current app uses local file storage.
+The database SQL file is not connected to this desktop application; the current app uses local JSON file storage. Existing serialized data is imported into JSON on first launch after upgrading.
 
 ## 11. Sample Screenshots
 TBA

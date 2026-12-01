@@ -9,6 +9,9 @@ import java.time.format.DateTimeFormatter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.time.LocalTime;
 
 public class MediminderNotesUI extends JFrame {
     private static final DateTimeFormatter DATE_FORMAT =
@@ -26,12 +29,15 @@ public class MediminderNotesUI extends JFrame {
     private final JTextField search = new JTextField(12);
     private final JComboBox<String> categoryFilter = new JComboBox<String>();
     private final JComboBox<String> medicineFilter = new JComboBox<String>();
+    private final JLabel currentTime = new JLabel(" ", SwingConstants.CENTER);
+    private final Timer clockTimer = new Timer(1000, event -> updateClock());
 
     public MediminderNotesUI() {
         super("MediMinder - Health Notes & Summary");
+        MediminderTheme.install();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(950, 620);
-        getContentPane().setBackground(new Color(130, 200, 229));
+        getContentPane().setBackground(MediminderTheme.BACKGROUND);
         setLayout(new BorderLayout(12, 12));
 
         JPanel header = new JPanel(new BorderLayout());
@@ -43,9 +49,11 @@ public class MediminderNotesUI extends JFrame {
             dispose();
         });
         JLabel title = new JLabel("HEALTH NOTES & DOCTOR SUMMARY", SwingConstants.CENTER);
-        title.setFont(new Font("Serif", Font.BOLD, 26));
+        title.setFont(new Font("SansSerif", Font.BOLD, 25));
+        currentTime.setFont(new Font("SansSerif", Font.BOLD, 15));
         header.add(back, BorderLayout.WEST);
         header.add(title, BorderLayout.CENTER);
+        header.add(currentTime, BorderLayout.EAST);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
         actions.setOpaque(false);
@@ -115,7 +123,16 @@ public class MediminderNotesUI extends JFrame {
         add(notesScroll, BorderLayout.CENTER);
         add(hint, BorderLayout.SOUTH);
         refreshNotes();
+        updateClock();
+        clockTimer.start();
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosed(WindowEvent event) { clockTimer.stop(); }
+        });
         setLocationRelativeTo(null);
+    }
+
+    private void updateClock() {
+        currentTime.setText(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
     }
 
     private void refreshNotes() {

@@ -6,9 +6,11 @@ public class MediMinderLogin extends JFrame {
 
     public MediMinderLogin() {
         super("MediMinder - Your name");
+        MediminderTheme.install();
         MediminderReminderService.start();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(420, 220);
+        getContentPane().setBackground(MediminderTheme.BACKGROUND);
         setLocationRelativeTo(null);
 
         nameField.setText(MediminderStore.getUserName());

@@ -6,19 +6,23 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.time.LocalTime;
-import java.util.List;
-import java.util.stream.Collectors;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.time.format.DateTimeFormatter;
 
 public class MediminderSearchUI extends JFrame {
     private final JTextField searchField = new JTextField();
     private final JTextField locationField = new JTextField();
     private final JTextArea results = new JTextArea();
+    private final JLabel currentTime = new JLabel(" ", SwingConstants.CENTER);
+    private final Timer clockTimer = new Timer(1000, event -> updateClock());
 
     public MediminderSearchUI() {
         super("MediMinder - Medicine & Pharmacy Search");
+        MediminderTheme.install();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(900, 600);
-        getContentPane().setBackground(new Color(130, 200, 229));
+        getContentPane().setBackground(MediminderTheme.BACKGROUND);
         setLayout(new BorderLayout(12, 12));
 
         // Header: back button + search box
@@ -39,6 +43,8 @@ public class MediminderSearchUI extends JFrame {
         searchBox.add(search, BorderLayout.EAST);
         header.add(back, BorderLayout.WEST);
         header.add(searchBox, BorderLayout.CENTER);
+        currentTime.setFont(new Font("SansSerif", Font.BOLD, 15));
+        header.add(currentTime, BorderLayout.EAST);
         search.addActionListener(event -> refreshResults());
         searchField.addActionListener(event -> refreshResults());
         searchField.getDocument().addDocumentListener(new DocumentListener() {
@@ -64,14 +70,11 @@ public class MediminderSearchUI extends JFrame {
         place(controls, new JLabel("City / neighborhood (location is entered manually):"), 0, 0, 0);
         place(controls, locationField, 1, 0, 1);
         place(controls, button("Find nearby pharmacies", this::openMapSearch), 2, 0, 0);
-        place(controls, button("Add saved pharmacy", this::addPharmacy), 0, 1, 0);
-        place(controls, button("Update medicine stock status", this::updateStockStatus), 1, 1, 0);
-        place(controls, button("Delete saved pharmacy", this::deletePharmacy), 2, 1, 0);
 
         JPanel north = new JPanel(new BorderLayout());
         north.setOpaque(false);
         north.add(header, BorderLayout.NORTH);
-        JLabel explanation = new JLabel("Saved medicine search and pharmacy recommendations",
+        JLabel explanation = new JLabel("Search your medicines and find nearby pharmacies",
             SwingConstants.CENTER);
         explanation.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
         north.add(explanation, BorderLayout.SOUTH);
@@ -79,7 +82,16 @@ public class MediminderSearchUI extends JFrame {
         add(resultScroll, BorderLayout.CENTER);
         add(controls, BorderLayout.SOUTH);
         refreshResults();
+        updateClock();
+        clockTimer.start();
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosed(WindowEvent event) { clockTimer.stop(); }
+        });
         setLocationRelativeTo(null);
+    }
+
+    private void updateClock() {
+        currentTime.setText(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
     }
 
     private static JButton button(String text, Runnable action) {
@@ -112,129 +124,28 @@ public class MediminderSearchUI extends JFrame {
         StringBuilder text = new StringBuilder();
         MediminderStore.Medicine matched = null;
         for (MediminderStore.Medicine medicine : MediminderStore.getMedicines()) {
-            if (!matches(query, medicine.name, medicine.dosage)) {
-                continue;
-            }
-            if (matched == null) {
-                matched = medicine;
-            }
+            if (!matches(query, medicine.name, medicine.dosage)) continue;
+            if (matched == null) matched = medicine;
             text.append("MEDICINE: ").append(medicine.name)
                 .append("\nDosage: ").append(medicine.dosage)
                 .append("\nSchedule: ").append(medicine.times.stream()
-                    .map(LocalTime::toString).collect(Collectors.joining(", ")))
+                    .map(LocalTime::toString).collect(java.util.stream.Collectors.joining(", ")))
                 .append("\nSupply: ").append(medicine.quantityRemaining)
                 .append(" doses (~").append(MediminderStore.getSupplyDays(medicine))
                 .append(" days remaining)")
                 .append(medicine.hardToFind ? "\nHard-to-find alert: 14-day threshold" : "")
                 .append("\n\n");
         }
-        StringBuilder saved = new StringBuilder();
-        for (MediminderStore.Pharmacy pharmacy : MediminderStore.getPharmacies()) {
-            if (matches(query, pharmacy.name, pharmacy.location)) {
-                saved.append(pharmacy.name).append(" — ").append(pharmacy.location).append('\n');
-            }
-        }
         if (matched == null) {
-            text.append(saved.length() > 0 ? "SAVED PHARMACIES\n" + saved
-                : query.isEmpty() ? "No medicines or pharmacies have been added yet."
-                : "No saved medicine or pharmacy matches that search.");
+            text.append(query.isEmpty() ? "No medicines have been added yet."
+                : "No saved medicine matches that search.");
         } else {
-            if (!query.isEmpty() && saved.length() > 0) {
-                text.append("SAVED PHARMACIES\n").append(saved).append('\n');
-            }
-            text.append("PHARMACIES FOR ").append(matched.name.toUpperCase())
-                .append(" (in-stock first)\n");
-            List<MediminderStore.Pharmacy> ranked = MediminderStore.getRankedPharmacies(matched.id);
-            if (ranked.isEmpty()) {
-                text.append("No pharmacies saved. Add a pharmacy below to keep stock information.\n");
-            }
-            for (MediminderStore.Pharmacy pharmacy : ranked) {
-                text.append("• ").append(pharmacy.name).append(" — ")
-                    .append(pharmacy.location).append(" — ")
-                    .append(MediminderStore.getPharmacyStock(pharmacy, matched.id)).append('\n');
-            }
+            text.append("To find a pharmacy for ").append(matched.name)
+                .append(", enter a city or neighborhood below and choose Find nearby pharmacies.");
         }
         results.setText(text.toString());
         results.setCaretPosition(0);
     }
-
-    /** Runs a store action and shows any validation/storage error. */
-    private void attempt(Runnable action) {
-        try {
-            action.run();
-            refreshResults();
-        } catch (IllegalArgumentException | IllegalStateException ex) {
-            showError(ex.getMessage());
-        }
-    }
-
-    private void addPharmacy() {
-        JTextField name = new JTextField();
-        JTextField location = new JTextField(locationField.getText());
-        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
-        fields.add(new JLabel("Pharmacy name:"));
-        fields.add(name);
-        fields.add(new JLabel("City / neighborhood:"));
-        fields.add(location);
-        if (JOptionPane.showConfirmDialog(this, fields, "Save pharmacy",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            attempt(() -> {
-                MediminderStore.addPharmacy(name.getText(), location.getText());
-                locationField.setText(location.getText());
-            });
-        }
-    }
-
-    private void updateStockStatus() {
-        List<MediminderStore.Medicine> medicines = MediminderStore.getMedicines();
-        List<MediminderStore.Pharmacy> pharmacies = MediminderStore.getPharmacies();
-        if (medicines.isEmpty() || pharmacies.isEmpty()) {
-            showError("Add at least one medicine and one saved pharmacy first.");
-            return;
-        }
-        JComboBox<MediminderStore.Medicine> medicine =
-            new JComboBox<>(medicines.toArray(new MediminderStore.Medicine[0]));
-        JComboBox<MediminderStore.Pharmacy> pharmacy =
-            new JComboBox<>(pharmacies.toArray(new MediminderStore.Pharmacy[0]));
-        JComboBox<String> status =
-            new JComboBox<>(new String[] {"Not checked", "In stock", "Out of stock"});
-        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
-        fields.add(new JLabel("Medicine:"));
-        fields.add(medicine);
-        fields.add(new JLabel("Pharmacy:"));
-        fields.add(pharmacy);
-        fields.add(new JLabel("Stock status:"));
-        fields.add(status);
-        if (JOptionPane.showConfirmDialog(this, fields, "Update stock status",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
-            return;
-        }
-        String code = new String[] {"UNKNOWN", "IN_STOCK", "OUT_OF_STOCK"}[status.getSelectedIndex()];
-        attempt(() -> MediminderStore.setPharmacyStock(
-            ((MediminderStore.Pharmacy) pharmacy.getSelectedItem()).id,
-            ((MediminderStore.Medicine) medicine.getSelectedItem()).id, code));
-    }
-
-    private void deletePharmacy() {
-        List<MediminderStore.Pharmacy> pharmacies = MediminderStore.getPharmacies();
-        if (pharmacies.isEmpty()) {
-            showError("There are no saved pharmacies to delete.");
-            return;
-        }
-        JComboBox<MediminderStore.Pharmacy> choice =
-            new JComboBox<>(pharmacies.toArray(new MediminderStore.Pharmacy[0]));
-        if (JOptionPane.showConfirmDialog(this, choice, "Choose a pharmacy to delete",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
-            return;
-        }
-        MediminderStore.Pharmacy selected = (MediminderStore.Pharmacy) choice.getSelectedItem();
-        if (JOptionPane.showConfirmDialog(this,
-                "Delete " + selected.name + " and its stock records?",
-                "Delete pharmacy", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
-            attempt(() -> MediminderStore.removePharmacy(selected.id));
-        }
-    }
-
     private void openMapSearch() {
         String medicine = searchField.getText().trim();
         if (medicine.isEmpty()) {
@@ -242,8 +153,7 @@ public class MediminderSearchUI extends JFrame {
             return;
         }
         String location = locationField.getText().trim();
-        String query =  (location.isEmpty() ? "" : " " + location);
-            //"pharmacy " + medicine +
+        String query = "pharmacy " + medicine + (location.isEmpty() ? "" : " " + location);
         try {
             if (!Desktop.isDesktopSupported()
                     || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {

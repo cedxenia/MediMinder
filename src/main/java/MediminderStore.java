@@ -2,6 +2,8 @@ import java.io.Serializable;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.Reader;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -19,10 +21,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 
 public final class MediminderStore {
     private static final Path DATA_FILE = Paths.get(
+        System.getProperty("user.home"), ".mediminder", "mediminder-data.json");
+    private static final Path LEGACY_DATA_FILE = Paths.get(
         System.getProperty("user.home"), ".mediminder", "mediminder-data.bin");
+    private static final Gson JSON = new GsonBuilder().setPrettyPrinting()
+        .registerTypeAdapter(LocalTime.class, new LocalTimeAdapter())
+        .registerTypeAdapter(LocalDate.class, new DateAdapter())
+        .registerTypeAdapter(LocalDateTime.class, new DateTimeAdapter()).create();
     private static final DateTimeFormatter DATE_TIME_FORMAT =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static Data data = load();
@@ -57,6 +67,23 @@ public final class MediminderStore {
 
     public static synchronized Medicine addMedicine(String name, String dosage,
             List<LocalTime> times, int quantity, boolean hardToFind) {
+        return addMedicine(name, dosage, times, quantity, hardToFind, 0);
+    }
+
+    public static synchronized Medicine addMedicine(String name, String dosage,
+            List<LocalTime> times, int quantity, boolean hardToFind, int intervalHours) {
+        return addMedicineWithInterval(name, dosage, times, quantity, hardToFind,
+            intervalHours * 60);
+    }
+
+    public static synchronized Medicine addMedicineWithInterval(String name, String dosage,
+            List<LocalTime> times, int quantity, boolean hardToFind, int intervalMinutes) {
+        return addMedicineWithIntervalSeconds(name, dosage, times, quantity, hardToFind,
+            intervalMinutes * 60);
+    }
+
+    public static synchronized Medicine addMedicineWithIntervalSeconds(String name, String dosage,
+            List<LocalTime> times, int quantity, boolean hardToFind, int intervalSeconds) {
         if (name == null || name.trim().isEmpty()) {
             throw new IllegalArgumentException("Enter a medicine name.");
         }
@@ -69,14 +96,38 @@ public final class MediminderStore {
         if (quantity < 1) {
             throw new IllegalArgumentException("Quantity must be greater than zero.");
         }
+        if (intervalSeconds < 0 || intervalSeconds >= 24 * 60 * 60) {
+            throw new IllegalArgumentException("Repeat interval must be from 1 second to 23 hours 59 minutes 59 seconds.");
+        }
 
         List<LocalTime> schedule = new ArrayList<LocalTime>(times);
+        LocalTime firstDoseTime = schedule.get(0);
         Collections.sort(schedule);
         Medicine medicine = new Medicine(UUID.randomUUID().toString(),
-            name.trim(), dosage.trim(), schedule, quantity, LocalDate.now(), hardToFind);
+            name.trim(), dosage.trim(), schedule, quantity, LocalDate.now(), hardToFind,
+            intervalSeconds, firstDoseTime);
         data.medicines.add(medicine);
         save();
         return medicine;
+    }
+
+    public static synchronized List<LocalTime> getScheduledTimes(Medicine medicine, LocalDate date) {
+        long interval = medicine.intervalSeconds > 0 ? medicine.intervalSeconds
+            : medicine.intervalMinutes * 60L;
+        if (interval <= 0) return medicine.times;
+        LocalDateTime anchor = LocalDateTime.of(medicine.startDate,
+            medicine.firstDoseTime == null ? medicine.times.get(0) : medicine.firstDoseTime);
+        LocalDateTime midnight = date.atStartOfDay();
+        long delta = java.time.Duration.between(anchor, midnight).getSeconds();
+        long offset = delta <= 0 ? 0 : ((delta + interval - 1) / interval) * interval;
+        LocalDateTime candidate = anchor.plusSeconds(offset);
+        while (candidate.toLocalDate().isBefore(date)) candidate = candidate.plusSeconds(interval);
+        List<LocalTime> times = new ArrayList<LocalTime>();
+        while (candidate.toLocalDate().equals(date)) {
+            times.add(candidate.toLocalTime());
+            candidate = candidate.plusSeconds(interval);
+        }
+        return times;
     }
 
     public static synchronized void updateSupply(String medicineId, int quantity) {
@@ -348,7 +399,7 @@ public final class MediminderStore {
             LocalDate firstDay = medicine.startDate.isAfter(windowStart)
                 ? medicine.startDate : windowStart;
             for (LocalDate day = firstDay; !day.isAfter(today); day = day.plusDays(1)) {
-                for (LocalTime time : medicine.times) {
+                for (LocalTime time : getScheduledTimes(medicine, day)) {
                     LocalDateTime scheduledAt = LocalDateTime.of(day, time);
                     if (scheduledAt.isAfter(now)) {
                         continue;
@@ -481,15 +532,25 @@ public final class MediminderStore {
     }
 
     private static Data load() {
-        if (!Files.exists(DATA_FILE)) {
+        if (!Files.exists(DATA_FILE) && !Files.exists(LEGACY_DATA_FILE)) {
             return new Data();
         }
-        try (ObjectInputStream input = new ObjectInputStream(Files.newInputStream(DATA_FILE))) {
+        if (Files.exists(DATA_FILE)) {
+            try (Reader reader = Files.newBufferedReader(DATA_FILE, java.nio.charset.StandardCharsets.UTF_8)) {
+                Data stored = JSON.fromJson(reader, Data.class);
+                return stored == null ? new Data() : stored;
+            } catch (IOException | RuntimeException ex) {
+                throw new IllegalStateException("Could not read MediMinder JSON data from " + DATA_FILE + ".", ex);
+            }
+        }
+        try (ObjectInputStream input = new ObjectInputStream(Files.newInputStream(LEGACY_DATA_FILE))) {
             Object stored = input.readObject();
             if (!(stored instanceof Data)) {
                 throw new IllegalStateException("The MediMinder data file has an invalid format.");
             }
-            return (Data) stored;
+            Data migrated = (Data) stored;
+            writeJson(migrated);
+            return migrated;
         } catch (IOException ex) {
             throw new IllegalStateException("Could not read MediMinder data from "
                 + DATA_FILE + ".", ex);
@@ -504,9 +565,8 @@ public final class MediminderStore {
         try {
             Files.createDirectories(parent);
             temporary = Files.createTempFile(parent, "mediminder-", ".tmp");
-            try (ObjectOutputStream output = new ObjectOutputStream(
-                    Files.newOutputStream(temporary))) {
-                output.writeObject(data);
+            try (Writer output = Files.newBufferedWriter(temporary, java.nio.charset.StandardCharsets.UTF_8)) {
+                JSON.toJson(data, output);
             }
             try {
                 Files.move(temporary, DATA_FILE, StandardCopyOption.REPLACE_EXISTING,
@@ -529,6 +589,13 @@ public final class MediminderStore {
         }
     }
 
+    private static void writeJson(Data value) throws IOException {
+        Files.createDirectories(DATA_FILE.getParent());
+        try (Writer writer = Files.newBufferedWriter(DATA_FILE, java.nio.charset.StandardCharsets.UTF_8)) {
+            JSON.toJson(value, writer);
+        }
+    }
+
     private static final class Data implements Serializable {
         private static final long serialVersionUID = 1L;
         private final List<Medicine> medicines = new ArrayList<Medicine>();
@@ -540,6 +607,42 @@ public final class MediminderStore {
         private String conditions = "";
     }
 
+    private static final class LocalTimeAdapter implements
+            com.google.gson.JsonSerializer<LocalTime>, com.google.gson.JsonDeserializer<LocalTime> {
+        @Override public com.google.gson.JsonElement serialize(LocalTime value,
+                java.lang.reflect.Type type, com.google.gson.JsonSerializationContext context) {
+            return new com.google.gson.JsonPrimitive(value.toString());
+        }
+        @Override public LocalTime deserialize(com.google.gson.JsonElement value,
+                java.lang.reflect.Type type, com.google.gson.JsonDeserializationContext context) {
+            return LocalTime.parse(value.getAsString());
+        }
+    }
+
+    private static final class DateAdapter implements
+            com.google.gson.JsonSerializer<LocalDate>, com.google.gson.JsonDeserializer<LocalDate> {
+        @Override public com.google.gson.JsonElement serialize(LocalDate value,
+                java.lang.reflect.Type type, com.google.gson.JsonSerializationContext context) {
+            return new com.google.gson.JsonPrimitive(value.toString());
+        }
+        @Override public LocalDate deserialize(com.google.gson.JsonElement value,
+                java.lang.reflect.Type type, com.google.gson.JsonDeserializationContext context) {
+            return LocalDate.parse(value.getAsString());
+        }
+    }
+
+    private static final class DateTimeAdapter implements
+            com.google.gson.JsonSerializer<LocalDateTime>, com.google.gson.JsonDeserializer<LocalDateTime> {
+        @Override public com.google.gson.JsonElement serialize(LocalDateTime value,
+                java.lang.reflect.Type type, com.google.gson.JsonSerializationContext context) {
+            return new com.google.gson.JsonPrimitive(value.toString());
+        }
+        @Override public LocalDateTime deserialize(com.google.gson.JsonElement value,
+                java.lang.reflect.Type type, com.google.gson.JsonDeserializationContext context) {
+            return LocalDateTime.parse(value.getAsString());
+        }
+    }
+
     public static final class Medicine implements Serializable {
         private static final long serialVersionUID = 1L;
         public final String id;
@@ -549,9 +652,14 @@ public final class MediminderStore {
         public final LocalDate startDate;
         public int quantityRemaining;
         public boolean hardToFind;
+        public int intervalHours;
+        public int intervalMinutes;
+        public int intervalSeconds;
+        public LocalTime firstDoseTime;
 
         private Medicine(String id, String name, String dosage, List<LocalTime> times,
-                int quantityRemaining, LocalDate startDate, boolean hardToFind) {
+                int quantityRemaining, LocalDate startDate, boolean hardToFind, int intervalSeconds,
+                LocalTime firstDoseTime) {
             this.id = id;
             this.name = name;
             this.dosage = dosage;
@@ -559,6 +667,10 @@ public final class MediminderStore {
             this.quantityRemaining = quantityRemaining;
             this.startDate = startDate;
             this.hardToFind = hardToFind;
+            this.intervalSeconds = intervalSeconds;
+            this.intervalMinutes = intervalSeconds / 60;
+            this.intervalHours = intervalSeconds / 3600;
+            this.firstDoseTime = firstDoseTime;
         }
 
         @Override
