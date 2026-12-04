@@ -11,20 +11,28 @@ if errorlevel 1 (
         exit /b 1
     )
     set "GSON=%USERPROFILE%\.m2\repository\com\google\code\gson\gson\2.11.0\gson-2.11.0.jar"
+    set "JLAYER=%USERPROFILE%\.m2\repository\javazoom\jlayer\1.0.1\jlayer-1.0.1.jar"
     if not exist "%GSON%" (
         echo Maven is not installed and the Gson dependency is not cached.
         echo Install Maven, then run this file again to download dependencies and build.
         pause
         exit /b 1
     )
+    if not exist "%JLAYER%" (
+        echo Maven is not installed and the JLayer audio dependency is not cached.
+        echo Install Maven, then run this file again to download dependencies and build.
+        pause
+        exit /b 1
+    )
     if not exist "target\classes" mkdir "target\classes"
-    javac -encoding UTF-8 -source 8 -target 8 -cp "%GSON%" -d "target\classes" src\main\java\*.java
+    javac -encoding UTF-8 -source 8 -target 8 -cp "%GSON%;%JLAYER%" -d "target\classes" src\main\java\*.java
     if errorlevel 1 (
         echo MediMinder could not be compiled.
         pause
         exit /b 1
     )
-    start "" javaw -cp "target\classes;%GSON%" Mediminder
+    copy /y "src\main\assets\alarm_sound.mp3" "target\classes\alarm_sound.mp3" >nul
+    start "" javaw -cp "target\classes;%GSON%;%JLAYER%" Mediminder
     exit /b 0
 )
 

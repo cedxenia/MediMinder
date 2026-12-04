@@ -14,6 +14,11 @@
             <artifactId>gson</artifactId>
             <version>2.11.0</version>
         </dependency>
+        <dependency>
+            <groupId>javazoom</groupId>
+            <artifactId>jlayer</artifactId>
+            <version>1.0.1</version>
+        </dependency>
     </dependencies>
 
     <properties>
@@ -25,6 +30,12 @@
     <build>
         <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>
         <resources>
+            <resource>
+                <directory>${project.basedir}/src/main/assets</directory>
+                <includes>
+                    <include>alarm_sound.mp3</include>
+                </includes>
+            </resource>
             <resource>
                 <directory>${project.basedir}/src/main/resources</directory>
                 <includes>

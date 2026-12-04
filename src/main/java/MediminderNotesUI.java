@@ -35,6 +35,7 @@ public class MediminderNotesUI extends JFrame {
     public MediminderNotesUI() {
         super("MediMinder - Health Notes & Summary");
         MediminderTheme.install();
+        MediminderReminderService.start();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(950, 620);
         getContentPane().setBackground(MediminderTheme.BACKGROUND);

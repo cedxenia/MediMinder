@@ -20,6 +20,7 @@ public class MediminderSearchUI extends JFrame {
     public MediminderSearchUI() {
         super("MediMinder - Medicine & Pharmacy Search");
         MediminderTheme.install();
+        MediminderReminderService.start();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(900, 600);
         getContentPane().setBackground(MediminderTheme.BACKGROUND);
