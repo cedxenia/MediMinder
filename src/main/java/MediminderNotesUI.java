@@ -68,24 +68,12 @@ public class MediminderNotesUI extends JFrame {
         JButton exportNotesButton = new JButton("Export notes CSV");
         JButton exportSummaryButton = new JButton("Export summary TXT");
         period.setSelectedItem(14);
-        actions.add(addNote);
-        actions.add(profile);
-        actions.add(new JLabel("Period:"));
-        actions.add(period);
-        actions.add(new JLabel("Search:"));
-        actions.add(search);
-        actions.add(new JLabel("Category:"));
-        actions.add(categoryFilter);
-        actions.add(new JLabel("Medicine:"));
-        actions.add(medicineFilter);
-        actions.add(calendar);
-        actions.add(exportNotesButton);
-        actions.add(exportSummaryButton);
-        actions.add(report);
-        actions.add(refresh);
-        actions.add(deleteNote);
-        actions.add(editNote);
-        actions.add(deleteAllNotes);
+        // Three short rows so every control is visible at the default window size
+        actions.setLayout(new GridLayout(0, 1));
+        actions.add(row(new JLabel("Period:"), period, new JLabel("Search:"), search,
+            new JLabel("Category:"), categoryFilter, new JLabel("Medicine:"), medicineFilter));
+        actions.add(row(addNote, editNote, deleteNote, deleteAllNotes, profile));
+        actions.add(row(report, calendar, exportNotesButton, exportSummaryButton, refresh));
         period.addActionListener(event -> refreshNotes());
         categoryFilter.addActionListener(event -> refreshNotes());
         medicineFilter.addActionListener(event -> refreshNotes());
@@ -129,6 +117,13 @@ public class MediminderNotesUI extends JFrame {
             @Override public void windowClosed(WindowEvent event) { clockTimer.stop(); }
         });
         setLocationRelativeTo(null);
+    }
+
+    private static JPanel row(JComponent... items) {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        panel.setOpaque(false);
+        for (JComponent item : items) panel.add(item);
+        return panel;
     }
 
     private void updateClock() {

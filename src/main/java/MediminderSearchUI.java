@@ -70,6 +70,7 @@ public class MediminderSearchUI extends JFrame {
         place(controls, new JLabel("City / neighborhood (location is entered manually):"), 0, 0, 0);
         place(controls, locationField, 1, 0, 1);
         place(controls, button("Find nearby pharmacies", this::openMapSearch), 2, 0, 0);
+        place(controls, button("My pharmacies", this::showMyPharmacies), 2, 1, 0);
 
         JPanel north = new JPanel(new BorderLayout());
         north.setOpaque(false);
@@ -146,6 +147,104 @@ public class MediminderSearchUI extends JFrame {
         results.setText(text.toString());
         results.setCaretPosition(0);
     }
+    /** Add or remove saved pharmacies and record their stock for each medicine. */
+    private void showMyPharmacies() {
+        JDialog dialog = new JDialog(this, "My Pharmacies", true);
+        JComboBox<MediminderStore.Medicine> medicine = new JComboBox<MediminderStore.Medicine>(
+            MediminderStore.getMedicines().toArray(new MediminderStore.Medicine[0]));
+        DefaultListModel<String> rows = new DefaultListModel<String>();
+        JList<String> list = new JList<String>(rows);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+
+        Runnable refresh = () -> {
+            int selected = list.getSelectedIndex();
+            MediminderStore.Medicine current = (MediminderStore.Medicine) medicine.getSelectedItem();
+            rows.clear();
+            for (MediminderStore.Pharmacy pharmacy : MediminderStore.getPharmacies()) {
+                rows.addElement(pharmacy + (current == null ? ""
+                    : " - " + MediminderStore.getPharmacyStock(pharmacy, current.id)));
+            }
+            if (selected < rows.size()) list.setSelectedIndex(selected);
+        };
+        medicine.addActionListener(event -> refresh.run());
+
+        JPanel top = new JPanel(new BorderLayout(8, 0));
+        top.add(new JLabel("Stock status for medicine:"), BorderLayout.WEST);
+        top.add(medicine, BorderLayout.CENTER);
+
+        JPanel manage = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        manage.add(button("Add pharmacy", () -> addPharmacy(dialog, refresh)));
+        manage.add(button("Remove selected", () -> {
+            int index = list.getSelectedIndex();
+            if (index < 0) {
+                showError("Select a pharmacy first.");
+            } else if (JOptionPane.showConfirmDialog(dialog, "Remove the selected pharmacy?",
+                    "Remove pharmacy", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                attempt(() -> MediminderStore.removePharmacy(
+                    MediminderStore.getPharmacies().get(index).id));
+                refresh.run();
+            }
+        }));
+
+        JPanel stock = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        String[][] choices = {{"Mark in stock", "IN_STOCK"},
+            {"Mark out of stock", "OUT_OF_STOCK"}, {"Mark not checked", "UNKNOWN"}};
+        for (String[] choice : choices) {
+            stock.add(button(choice[0], () -> {
+                int index = list.getSelectedIndex();
+                MediminderStore.Medicine current =
+                    (MediminderStore.Medicine) medicine.getSelectedItem();
+                if (current == null) {
+                    showError("Add a medicine before recording stock.");
+                } else if (index < 0) {
+                    showError("Select a pharmacy first.");
+                } else {
+                    attempt(() -> MediminderStore.setPharmacyStock(
+                        MediminderStore.getPharmacies().get(index).id, current.id, choice[1]));
+                    refresh.run();
+                }
+            }));
+        }
+
+        JPanel bottom = new JPanel(new GridLayout(0, 1, 0, 8));
+        bottom.add(manage);
+        bottom.add(stock);
+
+        JPanel content = new JPanel(new BorderLayout(8, 8));
+        content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        content.add(top, BorderLayout.NORTH);
+        content.add(new JScrollPane(list), BorderLayout.CENTER);
+        content.add(bottom, BorderLayout.SOUTH);
+        refresh.run();
+        dialog.setContentPane(content);
+        dialog.setSize(580, 360);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void addPharmacy(JDialog owner, Runnable refresh) {
+        JTextField name = new JTextField(20);
+        JTextField location = new JTextField(20);
+        JPanel fields = new JPanel(new GridLayout(0, 1, 6, 6));
+        fields.add(new JLabel("Pharmacy name:"));
+        fields.add(name);
+        fields.add(new JLabel("City / neighborhood:"));
+        fields.add(location);
+        if (JOptionPane.showConfirmDialog(owner, fields, "Add pharmacy",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            attempt(() -> MediminderStore.addPharmacy(name.getText(), location.getText()));
+            refresh.run();
+        }
+    }
+
+    private void attempt(Runnable action) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            showError(ex.getMessage());
+        }
+    }
+
     private void openMapSearch() {
         String medicine = searchField.getText().trim();
         if (medicine.isEmpty()) {

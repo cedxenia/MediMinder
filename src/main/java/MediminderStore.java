@@ -148,7 +148,7 @@ public final class MediminderStore {
         requireMedicine(medicineId);
         data.medicines.removeIf(medicine -> medicine.id.equals(medicineId));
         data.doses.removeIf(dose -> dose.medicineId.equals(medicineId));
-        data.notes.removeIf(note -> note.medicineId.equals(medicineId));
+        data.notes.removeIf(note -> medicineId.equals(note.medicineId));
         for (Pharmacy pharmacy : data.pharmacies) {
             pharmacy.stockByMedicine.remove(medicineId);
         }
@@ -166,8 +166,8 @@ public final class MediminderStore {
             medicine.quantityRemaining++;
         }
         data.doses.remove(dose);
-        data.notes.removeIf(note -> note.medicineId.equals(medicineId)
-            && note.scheduledAt.equals(scheduledAt));
+        data.notes.removeIf(note -> medicineId.equals(note.medicineId)
+            && scheduledAt.equals(note.scheduledAt));
         save();
     }
 
