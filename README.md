@@ -84,9 +84,9 @@ For medicines that are often out of stock, this option raises the low-supply war
 
 | Team Member | Role |
 |---|---|
-| Keenan Cedric Marana | TBA |
-| Kelvin Alastair Rocafort | TBA |
-| Elric Timothy Gulay | TBA |
+| Keenan Cedric Marana | Backend |
+| Kelvin Alastair Rocafort | Programming Leader |
+| Elric Timothy Gulay | Frontend |
 
 
 
